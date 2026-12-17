@@ -13,7 +13,9 @@ The `dev` branch contains the first remote-control implementation:
 - Use Android keyboard input to send ASCII or paste Unicode through the Pi clipboard.
 - Send navigation keys and launch the server-approved Moonlight application.
 
-**Phone testing and a green Android build for this change are still required.** The implementation does not yet include multi-touch gestures, QR scanning, full app catalogue, or Keystore-encrypted token storage.
+**Phone testing and a green Android build for this change are still required.** The implementation does not yet include multi-touch gestures, QR scanning or full app catalogue.
+
+The saved pairing token is encrypted with an Android Keystore key and kept out of Android backups (see [docs/CONTROL.md](docs/CONTROL.md#how-the-pairing-is-stored)).
 
 The existing Pi Python server and web controller remain unchanged. Connect only on a trusted network; the existing LAN HTTP protocol is not encrypted.
 

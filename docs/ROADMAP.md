@@ -14,7 +14,7 @@
 - [x] Inspect Pi Remote v0.3.0 source and map the existing pairing, API and WebSocket protocol (see [PI_PROTOCOL.md](PI_PROTOCOL.md)).
 - [ ] Keep the existing browser client and Wayland/uinput implementation untouched.
 - [ ] Design a reusable Rust transport with error handling and authentication.
-- [ ] Persist known host/pairing information securely on Android.
+- [x] Persist known host/pairing information securely on Android (Keystore-encrypted, excluded from backups).
 - [ ] Pair once, reconnect on network recovery and report truthful status.
 
 ## Milestone 3 — Actual remote control

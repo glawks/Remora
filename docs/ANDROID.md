@@ -35,4 +35,4 @@ For a desktop preview, run `cargo run --bin remora-desktop`. This does not test 
 - Min SDK: 26; target SDK: 35
 - UI: Slint, Android NativeActivity
 - Initial pairing, reconnect, touchpad and keyboard WebSocket controls are implemented on `dev`; real-device testing is still required.
-- App-private paired credentials are not yet Android Keystore-encrypted. Never expose the Pi server's HTTP port to the internet.
+- The saved pairing is encrypted with an Android Keystore key and stored in the app's `no_backup` folder. Never expose the Pi server's HTTP port to the internet.
