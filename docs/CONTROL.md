@@ -11,7 +11,14 @@ The Android client now uses the **unchanged** [Remora-pi server](https://github.
 5. In Keys, send ASCII or paste text as Unicode using the Pi clipboard. Special navigation keys are also available.
 6. In Apps, launch Moonlight if the server has approved and detected it.
 
-The app stores an app-private token in internal storage (0600 on Unix) for subsequent reconnection; tokens are not logged or sent in URLs. **This is not yet Android Keystore-backed encryption**. Keep Android backups disabled for this app until encrypted storage is implemented.
+## How the pairing is stored
+
+The paired host and device token are saved so the app can reconnect. Tokens are never logged or sent in URLs.
+
+- **Encrypted:** AES-256-GCM with a non-exportable key generated in the Android Keystore (alias `remora-session-v1`).
+- **Not backed up:** the encrypted file is `remora-session.bin` in the app's `no_backup` folder, which Android leaves out of cloud backups and device-to-device transfers. The Keystore key is never backed up either, so a copied file cannot be decrypted elsewhere; if that happens the app discards it and asks for a new pairing code.
+- **Upgrading from an earlier 0.2.0-dev build:** the old plaintext `remora-session.json` is encrypted and deleted on first launch, so you stay paired.
+- **Desktop preview:** still a plain JSON file at `~/.config/remora/session.json` with 0600 permissions.
 
 ## Architecture and limits
 
@@ -22,7 +29,7 @@ The app stores an app-private token in internal storage (0600 on Unix) for subse
 - UI initial version supports **single finger** motion/tap only. True Android multitouch scroll/gesture support needs separate testing. Scroll buttons are provided.
 - Text entry is explicit rather than keystroke mirroring; ASCII uses the Pi's US layout, Unicode paste uses `clipboard-set`.
 - Moonlight uses the approved server `moonlight` launcher ID, not arbitrary shell execution.
-- Pi discovery, QR scanning, complete application catalogue and Android Keystore encryption are not yet implemented.
+- Pi discovery, QR scanning, and the complete application catalogue are not yet implemented.
 - HTTP is unencrypted by design on the existing trusted LAN. Never expose port 3100 to the public internet. For remote use, configure a secure trusted HTTPS reverse proxy or private network.
 
 ## Build status

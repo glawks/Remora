@@ -2,11 +2,11 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Weak};
-use std::{fs, io::Write, net::IpAddr, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
+use std::{net::IpAddr, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 use tokio::{sync::mpsc, time};
 use tokio_tungstenite::{connect_async, tungstenite::{client::IntoClientRequest, http::HeaderValue, Message}};
 
-use crate::MainWindow;
+use crate::{MainWindow, storage::SessionStore};
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Session {
@@ -21,7 +21,7 @@ enum Command {
     Input(Value),
 }
 
-pub fn attach(ui: &MainWindow, storage: Option<PathBuf>) {
+pub fn attach(ui: &MainWindow, storage: Option<SessionStore>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let ready = Arc::new(AtomicBool::new(false));
     {
@@ -158,31 +158,19 @@ fn host_base(host: &str) -> Result<String, &'static str> {
     Ok(raw)
 }
 
-fn save_session(path: Option<&Path>, data: &Session) -> Result<(), String> {
-    let Some(path) = path else { return Ok(()); };
-    if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|_| "Cannot create settings directory")?; }
-    let tmp = path.with_extension("tmp");
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    { use std::os::unix::fs::OpenOptionsExt; opts.mode(0o600); }
-    let mut file = opts.open(&tmp).map_err(|_| "Cannot save pairing")?;
-    file.write_all(&serde_json::to_vec(data).map_err(|_| "Cannot encode settings")?)
-        .map_err(|_| "Cannot save pairing")?;
-    file.sync_all().map_err(|_| "Cannot sync pairing")?;
-    fs::rename(&tmp, path).map_err(|_| "Cannot store pairing")?;
-    Ok(())
+fn save_session(store: Option<&SessionStore>, data: &Session) -> Result<(), String> {
+    let Some(store) = store else { return Ok(()); };
+    store.save(&serde_json::to_vec(data).map_err(|_| "Cannot encode settings")?).map_err(String::from)
 }
 
-fn load_session(path: Option<&Path>) -> Option<Session> {
-    let path = path?;
-    let data: Session = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+fn load_session(store: Option<&SessionStore>) -> Option<Session> {
+    let data: Session = serde_json::from_slice(&store?.load()?).ok()?;
     if data.token.len() < 30 || host_base(&data.base_url).is_err() { return None; }
     Some(data)
 }
 
-fn forget_session(path: Option<&Path>) {
-    if let Some(path) = path { let _ = fs::remove_file(path); }
+fn forget_session(store: Option<&SessionStore>) {
+    if let Some(store) = store { store.forget(); }
 }
 
 async fn pair(client: &reqwest::Client, host: String, code: String) -> Result<Session, String> {
@@ -221,13 +209,13 @@ async fn network_worker(
     mut rx: mpsc::UnboundedReceiver<Command>,
     weak: Weak<MainWindow>,
     ready: Arc<AtomicBool>,
-    storage: Option<PathBuf>,
+    storage: Option<SessionStore>,
 ) {
     let client = match reqwest::Client::builder().timeout(Duration::from_secs(7)).build() {
         Ok(client) => client,
         Err(_) => { update(&weak,"Error","Cannot start network client",false); return; }
     };
-    let mut session = load_session(storage.as_deref());
+    let mut session = load_session(storage.as_ref());
     if let Some(previous) = &session {
         // Show the actual remembered Pi address rather than the default.
         let display_host = previous.base_url.trim_start_matches("http://")
@@ -245,7 +233,7 @@ async fn network_worker(
                     update(&weak,"Pairing","Contacting Pi…",false);
                     match pair(&client,host,code).await {
                         Ok(created) => {
-                            if let Err(e) = save_session(storage.as_deref(), &created) {
+                            if let Err(e) = save_session(storage.as_ref(), &created) {
                                 update(&weak,"Pairing not saved",&e,false);
                                 // Don't retain pairing if we cannot reconnect safely after restart.
                                 continue;
@@ -256,7 +244,7 @@ async fn network_worker(
                         Err(error) => update(&weak,"Pairing failed",&error,false),
                     }
                 }
-                Command::Forget => forget_session(storage.as_deref()),
+                Command::Forget => forget_session(storage.as_ref()),
                 _ => {}
             }
             continue;
@@ -267,7 +255,7 @@ async fn network_worker(
         let result = verify(&client,&data).await;
         match result {
             Ok(false) => {
-                forget_session(storage.as_deref());
+                forget_session(storage.as_ref());
                 session = None;
                 update(&weak,"Not paired","Pi revoked this device — pair again",false);
                 continue;
@@ -278,10 +266,10 @@ async fn network_worker(
                 tokio::select! {
                     cmd = rx.recv() => {
                         match cmd {
-                            Some(Command::Forget) => {session=None; forget_session(storage.as_deref());}
+                            Some(Command::Forget) => {session=None; forget_session(storage.as_ref());}
                             Some(Command::Pair {host,code}) => {
                                 match pair(&client,host,code).await {
-                                    Ok(new) => {if save_session(storage.as_deref(),&new).is_ok() {session=Some(new);delay=1;}},
+                                    Ok(new) => {if save_session(storage.as_ref(),&new).is_ok() {session=Some(new);delay=1;}},
                                     Err(e) => update(&weak,"Pairing failed",&e,false),
                                 }
                             }
@@ -326,7 +314,7 @@ async fn network_worker(
             _ => None,
         };
         if authorized.as_deref() == Some("denied") {
-            forget_session(storage.as_deref()); session = None;
+            forget_session(storage.as_ref()); session = None;
             update(&weak,"Not paired","Pi denied this device — pair again",false);
             continue;
         }
@@ -340,10 +328,10 @@ async fn network_worker(
         delay=1;
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
-                Command::Forget => { session=None; forget_session(storage.as_deref()); continue 'outer; }
+                Command::Forget => { session=None; forget_session(storage.as_ref()); continue 'outer; }
                 Command::Pair{host,code} => {
                     match pair(&client,host,code).await {
-                        Ok(new) => { if save_session(storage.as_deref(), &new).is_ok() {session=Some(new);continue 'outer;} },
+                        Ok(new) => { if save_session(storage.as_ref(), &new).is_ok() {session=Some(new);continue 'outer;} },
                         Err(e) => update(&weak,"Pairing failed",&e,false),
                     }
                 }
@@ -362,12 +350,12 @@ async fn network_worker(
                         None => { ready.store(false,Ordering::SeqCst); return; },
                         Some(Command::Retry) => {is_reconfiguring=true;break;},
                         Some(Command::Forget) => {
-                            forget_session(storage.as_deref()); session=None; is_reconfiguring=true; break;
+                            forget_session(storage.as_ref()); session=None; is_reconfiguring=true; break;
                         }
                         Some(Command::Pair {host,code}) => {
                             match pair(&client,host,code).await {
                                 Ok(new) => {
-                                    if save_session(storage.as_deref(),&new).is_ok() {
+                                    if save_session(storage.as_ref(),&new).is_ok() {
                                         session=Some(new);is_reconfiguring=true;break;
                                     } else {update(&weak,"Error","Could not save pairing",true);}
                                 }
@@ -386,7 +374,7 @@ async fn network_worker(
                                 match v["type"].as_str().unwrap_or("") {
                                     "pong" => {last_pong=Instant::now();}
                                     "denied" => {
-                                        forget_session(storage.as_deref()); session=None;
+                                        forget_session(storage.as_ref()); session=None;
                                         update(&weak,"Not paired","Device revoked — pair again",false);
                                         is_reconfiguring=true;break;
                                     }
@@ -421,10 +409,10 @@ async fn network_worker(
         // No queued input may be replayed after a disconnect.
         while let Ok(cmd)=rx.try_recv() {
             match cmd {
-                Command::Forget => {forget_session(storage.as_deref());session=None;},
+                Command::Forget => {forget_session(storage.as_ref());session=None;},
                 Command::Pair{host,code} => {
                     if let Ok(new)=pair(&client,host,code).await {
-                        if save_session(storage.as_deref(),&new).is_ok(){session=Some(new);}
+                        if save_session(storage.as_ref(),&new).is_ok(){session=Some(new);}
                     }
                 },
                 _ => {}
